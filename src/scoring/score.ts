@@ -112,11 +112,7 @@ export function cdf(levels: number[], qs: number[], x: number): number {
   return levels[i - 1] + ((levels[i] - levels[i - 1]) * (x - qs[i - 1])) / (qs[i] - qs[i - 1]);
 }
 
-/**
- * `target` (directional metrics only): the percentile that counts as "enough". At or beyond it the fit is 1,
- * below it the fit falls linearly to 0. Without it the fit is the percentile itself ("more is always better").
- */
-export function fit(m: Metric, value: number, ideal: number | undefined, scales: Scales, target?: number): number {
+function uncappedFit(m: Metric, value: number, ideal: number | undefined, scales: Scales): number {
   if (m.kind === "ideal") {
     if (ideal === undefined || m.tolerance === null) throw new Error(`ideal/tolerance missing for ${m.key}`);
     const d = (t(m, value) - t(m, ideal)) / m.tolerance;
@@ -131,8 +127,19 @@ export function fit(m: Metric, value: number, ideal: number | undefined, scales:
       : s.hi === s.lo
         ? 1
         : Math.min(1, Math.max(0, (v - s.lo) / (s.hi - s.lo)));
-  const p = m.kind === "lower_better" ? 1 - x : x;
-  return target === undefined ? p : Math.min(1, p / target);
+  return m.kind === "lower_better" ? 1 - x : x;
+}
+
+function applyTarget(m: Metric, uncapped: number, target: number | undefined): number {
+  return target === undefined || m.kind === "ideal" ? uncapped : Math.min(1, uncapped / target);
+}
+
+/**
+ * `target` (directional metrics only): the percentile that counts as "enough". At or beyond it the fit is 1,
+ * below it the fit falls linearly to 0. Without it the fit is the percentile itself ("more is always better").
+ */
+export function fit(m: Metric, value: number, ideal: number | undefined, scales: Scales, target?: number): number {
+  return applyTarget(m, uncappedFit(m, value, ideal, scales), target);
 }
 
 function scoreCity(
@@ -153,9 +160,12 @@ function scoreCity(
     all += p.weight;
     if (value === null || p.weight === 0) return { ...p, value, fit: null };
     const m = metrics.get(p.metric)!;
-    const f = fit(m, value, p.ideal, scales, p.target ?? targets[String(p.answerWeight ?? p.weight)]);
+    const ideal = p.ideal;
+    const target = p.target ?? targets[String(p.answerWeight ?? p.weight)];
+    const uncapped = uncappedFit(m, value, ideal, scales);
+    const f = applyTarget(m, uncapped, target);
     sum += p.weight * f;
-    sumOpen += p.weight * (m.kind === "ideal" ? f : fit(m, value, undefined, scales));
+    sumOpen += p.weight * uncapped;
     used += p.weight;
     if (qualityRank(mv.quality) < qualityRank(quality)) quality = mv.quality;
     return { ...p, value, fit: f };
